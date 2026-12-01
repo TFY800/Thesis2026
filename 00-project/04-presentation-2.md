@@ -25,16 +25,6 @@ Project ID: 2026-OG-03
 
 ---
 
-### Scope and success criteria
-
-- Support an initial airborne formation or a ground-start configuration.
-- Plan unique target assignments and coordinated movement using each drone's motion parameters.
-- A successful run reaches every assigned target and passes trajectory checks.
-- Show completion time, planning time, minimum separation and verification status.
-- Physical drones, communication, GPS errors, wind and battery modelling are outside the scope.
-
----
-
 ## Main user journeys and requirements
 
 <!-- @width 90% -->
@@ -97,46 +87,13 @@ Project ID: 2026-OG-03
 
 ---
 
-### Candidate adjustments
-
-<!-- @width 90% -->
-![Candidate adjustments showing delayed departure, speed changes, a smooth 3D detour and a combined adjustment](https://raw.githubusercontent.com/TFY800/Thesis2026/main/00-project/assets/candidate-adjustments.png)
-
-- Compare waiting, speed changes, smooth 3D detours and combinations.
-- Account for turning acceleration and compare the whole formation's completion time.
-
-Candidate curve and timing methods: [Primitive-Swarm](https://arxiv.org/abs/2502.16887) and [MINCO / GCOPTER](https://arxiv.org/abs/2103.00190).
-
----
-
-### Trajectory verification
-
-<!-- @width 75% -->
-![Independent checks of endpoints, continuity, motion limits, mutual separation and verification coverage](https://raw.githubusercontent.com/TFY800/Thesis2026/main/00-project/assets/trajectory-verification.png)
-
-- Check targets, continuity and motion limits. Include drones hovering after arrival in pairwise separation checks.
-- For polynomial segments, check boundaries and interior extrema with numerical tolerances. Return the affected drones, time intervals and violated limits. Incomplete checks remain unverified.
-
----
-
-### Best plan and stopping rules
-
-<!-- @width 90% -->
-![Search logic that preserves the best verified safe plan and checks stopping conditions](https://raw.githubusercontent.com/TFY800/Thesis2026/main/00-project/assets/best-plan-stopping.png)
-
-- Preserve the best verified safe plan. A worse candidate does not replace it.
-- With a safe plan, stop when the valid bound gap is small or improvement stays small across a search window. A planning budget also ends the search.
-- Return the best safe plan, or report that the search found no verified plan. This does not prove infeasibility.
-
----
-
 ## Semester-2 implementation plan
 
 | Stage | Planned work and checkpoint |
 | --- | --- |
 | 1. Scenario and motion model | Define formations, ground starts, per-drone parameters and single-drone travel times. Implement assignment baselines. |
 | 2. Verification and baseline planner | Check known safe and unsafe cases. Produce a first verified formation change using simple timing adjustments. |
-| 3. Local optimization and 3D viewer | Add conflict counts, slack and adjustable neighborhoods. Investigate curve candidates and connect verified trajectories to playback. |
+| 3. Local optimization and 3D viewer | Add conflict counts, slack and adjustable neighborhoods. Connect verified trajectories to playback. |
 | 4. Experiments and refinement | Compare methods on the same scenarios. Measure completion time, planning time and verification outcomes. Refine the interface and documentation. |
 
 First-person viewing is a later extension after the core planner and viewer.
@@ -149,9 +106,9 @@ First-person viewing is a later extension after the core planner and viewer.
 | Risk or open choice | Next step |
 | --- | --- |
 | Model data may omit acceleration or response behaviour | Separate sourced values from explicit simulation assumptions. |
-| Curve shape, timing and local scope affect both safety and search cost | Select a curve representation and timing method through small controlled tests. |
+| Timing adjustments may not resolve all conflicts within the available slack | Test small scenarios with different conflict patterns. |
 | Numerical checks may miss violations | Test between-frame cases and define conservative verification tolerances. |
 | Ground layout, supported formations and scale remain open | Define representative scenarios and input limits. Test increasing swarm sizes. |
 | Implementation platform and 3D framework remain open | Run a small feasibility test before choosing the stack. |
 
-Next: finalize the motion model, choose a curve method and define comparison cases.
+Next: finalize the motion model and define comparison cases.
