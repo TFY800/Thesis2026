@@ -51,16 +51,17 @@ Project ID: 2026-OG-03
 
 ## Initial technical proposal
 
-**C++17 + CMake** for the planning program. **JSON** for the data sent to the 3D viewer.
+**C++17** for the planner, **CMake** to build it, and **JSON** to send results to the 3D viewer.
 
-| Module | What the program does | Output |
+C++ lets the compiler optimize the repeated numeric calculations used to check trajectories.
+
+| Data object | What it holds | Who uses it |
 | --- | --- | --- |
-| Setup | Read and validate positions and motion limits. | Validated setup or input errors |
-| Assignment | Build a travel-time matrix and assign distinct targets. | Target IDs and a time lower bound |
-| Planning and checks | Build timed trajectories and check the result. | Verified trajectories or a status |
-| Viewer | Load the result and play it back. | 3D playback and drone details |
+| `SimulationSetup` | Drone and target IDs, 3D positions, motion limits, minimum separation | Assignment and trajectory planner |
+| `AssignmentResult` | One target and travel time per drone, plus the time lower bound | Trajectory planner |
+| `PlanResult` | Run status, verified timed trajectories when available, and timing metrics | 3D viewer |
 
-C++ compiles the repeated matching and separation checks to native code. These checks run across many drone pairs and candidate plans. Measure their runtime as the drone count grows.
+**Storage:** Export each result as JSON. Add a database if users need to search and compare saved runs.
 
 ---
 
@@ -82,26 +83,30 @@ return planner.plan(setup);
 
 ---
 
-### Module 2 · Reduce the assignment matrix
+### Module 2 · Bottleneck Assignment
 
 <!-- @width 84% -->
 ![At 8.35 seconds, A has only T1. Red lines remove A's row and T1's column, leaving drones B and C with targets T2 and T3.](https://raw.githubusercontent.com/TFY800/Thesis2026/main/00-project/assets/assignment-matrix-reduction.png)
 
-1. **Lower the time limit.** Try 16.62 s → 9.25 s → 8.35 s. At 8.35 s, the two largest entries are no longer available.
+1. **Lower the time limit.** At 8.35 s, the 16.62 s and 9.25 s options are both too slow.
 2. **Fix A → T1.** A has only one choice. Remove A’s row and T1’s column from the remaining search.
-3. **Solve the 2×2.** B → T2 and C → T3 give a 7 s lower bound before collision checks.
+3. **Minimize the last arrival.** The 2×2 gives B → T2 (6 s) and C → T3 (7 s). Below 7 s, no drone can reach T3. So **7 s is the lower bound before collision checks**.
 
 ---
 
-### Module 3 · Build and check the movement
+### Module 3 · Slack-based Collision Resolution
 
-| Function | What it does |
-| --- | --- |
-| `buildTrajectories()` | Produce timed segments from the assignment and departure times. |
-| `verifyTrajectories()` | Check speed and acceleration limits, arrival at rest, and separation throughout the movement. |
-| `tryDepartureDelay()` | If two drones conflict, try delaying a departure and check the new candidate. |
+**Slack = deadline − travel time.** Start with the **7 s** lower bound as the deadline.
 
-**First test:** A and C come too close between playback frames. The checker must report that conflict. A is due to arrive at 5 s, so up to 2 s of delay can fit within the 7 s lower bound. Verify the adjusted trajectories before showing success.
+| Drone | Travel time | Slack at 7 s |
+| --- | ---: | ---: |
+| A | 5 s | **2 s** |
+| B | 6 s | **1 s** |
+| C | 7 s | **0 s** |
+
+1. **Detect:** A and C get too close between playback frames.
+2. **Try:** Delay A within its 2 s slack. C has no room to wait at this deadline.
+3. **Verify:** Check separation and motion limits again. If no tested delay passes, report that no verified plan was found within 7 s.
 
 ---
 
