@@ -35,7 +35,7 @@ Project ID: 2026-OG-03
 
 ![User journey from scenario configuration to planning, inspection and retry](https://raw.githubusercontent.com/TFY800/Thesis2026/main/00-project/assets/user-journey.png)
 
-- **Set up:** Check counts, motion settings and safe endpoints. Keep the setup when the user corrects an input or retries.
+- **Set up:** Choose the drone count, models and formations. If a check fails, show the error and keep the setup so the user can correct it.
 - **Plan:** Assign one unique target per drone. Show whether the plan satisfies the motion and separation limits.
 
 ***
@@ -51,60 +51,44 @@ Project ID: 2026-OG-03
 
 ## Initial technical proposal
 
-**From a target assignment to a verified simulation plan**
+**C++17 + CMake** for the planning program. **JSON** for the data sent to the 3D viewer.
 
-```mermaid
-flowchart LR
-    S["Simulation setup"] -->|"Positions and limits"| A["Bottleneck assignment"]
-    S -->|"Motion and separation limits"| P["Schedule search"]
-    A -->|"Targets and lower bound"| P
-    P -->|"Timed trajectories"| C["Trajectory checker"]
-    C -->|"Pass or conflict report"| P
-    P -->|"Verified plan or status"| V["3D viewer"]
-```
+| Module | What the program does | Output |
+| --- | --- | --- |
+| Setup | Read and validate positions and motion limits. | Validated setup or input errors |
+| Assignment | Build a travel-time matrix and assign distinct targets. | Target IDs and a time lower bound |
+| Planning and checks | Build timed trajectories and check the result. | Verified trajectories or a status |
+| Viewer | Load the result and play it back. | 3D playback and drone details |
 
-- **Assignment** chooses where each drone goes. **Scheduling** chooses when each drone moves.
-- The checker can send a candidate back for another timing change. The viewer only reads the result.
+C++ compiles the repeated matching and separation checks to native code. These checks run across many drone pairs and candidate plans. Measure their runtime as the drone count grows.
 
 ---
 
-### Why C++ for the planning core?
+### Module 1 · Simulation setup and input checks
 
-**C++17 + CMake** for the planner. **JSON** for the result sent to the viewer.
-
-| Design choice | What it changes |
+| Data | C++ fields |
 | --- | --- |
-| Native loops and a flat `std::vector<double>` | Compile repeated matching operations to machine code. Fill adjacent matrix cells in the inner loop. |
-| Reuse travel times and pair checks | Reuse the matrix after a delay. For 15 drones, recheck 14 of 105 pairs if one drone changes. Recheck all pairs if the time interval changes. |
-| Profile the same inputs | Compare full rechecks with affected-pair rechecks. Require the same decisions before comparing runtime. |
+| `DroneInput` | `id`, `start` (3D), `maxSpeed`, `maxAcceleration` |
+| `SimulationSetup` | `drones`, `targets` (IDs and 3D positions), `minSeparation` |
 
-The expected gains are design choices to test, not measured speedups.
+- **Check:** Matching counts, valid positions, positive finite limits, and separation within each formation.
+- **Motion rule:** Start and finish at rest. Use the acceleration limit for both speeding up and braking.
 
----
-
-### Module 1 · Set up one three-drone case
-
-| Drone | Start (m) | Speed limit | Target | Target position (m) |
-| --- | --- | ---: | --- | --- |
-| A | (−2, 0, 0) | 1 m/s | T1 | (2, 0, 0) |
-| B | (0, 0, 10) | 2 m/s | T2 | (10, 0, 10) |
-| C | (0, −4, 0) | 2 m/s | T3 | (0, 8, 0) |
-
-- `SimulationSetup` stores positions, motion limits and **1 m** minimum separation. Target IDs name positions; the solver chooses the mapping.
-- Start and end at rest. In this example, A accelerates and brakes at **1 m/s²**; B and C at **2 m/s²**. No response delay.
-- For A→T1: **1 s** to accelerate + **3 s** to cruise + **1 s** to brake = **5 s**.
+```cpp
+auto errors = validateSetup(setup);
+if (!errors.empty()) return invalidInput(errors);
+return planner.plan(setup);
+```
 
 ---
 
 <!-- @layout AA/BC/BC/BC/BC/BC collapse -->
 
-### Module 2 · Bottleneck Assignment
+### Module 2 · Build the time matrix and assign targets
 
 ***
 
-<!-- @set-gap 0.4 -->
-
-#### Travel times for the same case
+#### Three drones, three targets
 
 | Time (s) | T1 | T2 | T3 |
 | --- | ---: | ---: | ---: |
@@ -112,14 +96,11 @@ The expected gains are design choices to test, not measured speedups.
 | B | 6.10 | 6.00 | 7.40 |
 | C | 3.24 | 8.35 | 7.00 |
 
-- **6 s:** No drone can reach T3.
-- **7 s:** A→T1, B→T2, C→T3. This is the lower bound before separation checks.
+At **6 s**, nobody can reach T3. At **7 s**, A→T1, B→T2 and C→T3 form a valid match. **7 s is the lower bound before collision checks.**
 
 ***
 
-<!-- @set-gap 0.4 -->
-
-#### Build once, test time limits
+#### Implement in C++
 
 ```cpp
 for (int i = 0; i < n; ++i)
@@ -127,96 +108,48 @@ for (int i = 0; i < n; ++i)
         T[i*n+j] = cost(i,j);
 ```
 
-<!-- @width 82% -->
-```mermaid
-flowchart LR
-    A["Binary-search time limits"] --> B["Allow pairs within limit"]
-    B --> C{"Distinct target for every drone?"}
-    C -->|No: raise limit| A
-    C -->|Yes: try lower| A
-```
+- `cost()` uses 3D distance and motion limits, including braking to rest.
+- Reuse the flat matrix to test which time limit allows a complete matching.
 
 ---
 
-<!-- @layout AA/BC/BC/BC/BC/BC collapse -->
+### Module 3 · Build and check the movement
 
-### Module 3 · Find and verify a timing change
+| Function | What it does |
+| --- | --- |
+| `buildTrajectories()` | Produce timed segments from the assignment and departure times. |
+| `verifyTrajectories()` | Check speed and acceleration limits, arrival at rest, and separation throughout the movement. |
+| `tryDepartureDelay()` | If two drones conflict, try delaying a departure and check the new candidate. |
 
-***
-
-<!-- @set-gap 0.4 -->
-
-#### Calculate one useful delay
-
-- A and C cross at **2.5 s**. Checks at **2 s** and **3 s** alone miss it.
-- A has **2 s** of slack: **7 s − 5 s**.
-
-<!-- @scale 90% -->
-| A’s delay | Closest A–C gap | Result |
-| --- | ---: | --- |
-| 0 s | 0 m | Fail |
-| ≈1.12 s | ≈1.00 m | Boundary |
-| **1.20 s** | **1.07 m** | Pass |
-
-**7 s verified: the model’s lower bound.**
-
-***
-
-#### Estimate first, then verify
-
-<!-- @scale 90% -->
-- **Estimate:** Use the conflicting motion segments to estimate an unsafe delay window. Try a delay just outside it that fits the available slack.
-- **Verify:** Recheck affected pairs over their full trajectories, including waits. Check segment ends and interior distance minima for the **1 m** rule.
-- **Fallback:** If no candidate fits, try a later deadline within the search budget. Return only a verified plan, or **No verified plan found**.
+**First test:** A and C come too close between playback frames. The checker must report that conflict. A is due to arrive at 5 s, so up to 2 s of delay can fit within the 7 s lower bound. Verify the adjusted trajectories before showing success.
 
 ---
 
-### Module 4 · Send a result the viewer can play
+### Module 4 · Export a result the viewer can play
 
 | `PlanResult` field | Used for |
 | --- | --- |
-| Drone ID, target ID and departure time | Show the assignment and any waiting time. |
-| Timed motion segments | Use the same trajectory for verification and 3D playback. |
-| Last arrival, planning duration and status | Show formation time and runtime separately; show a status if verification did not pass. |
+| `status`, input errors or conflict details | Explain whether the run succeeded and what went wrong. |
+| Drone ID, target ID and timed segments | Play verified routes and inspect one drone. |
+| `formationTime`, `planningTime` | Show the last arrival time and computation time separately. |
 
-The viewer loads the JSON once. Playing the result or selecting a drone does not run the planner again.
-
----
-
-### Test correctness, then measure speed
-
-| Test | Acceptance check |
-| --- | --- |
-| Three-drone end-to-end case | Check all 6 assignments, the between-frame conflict, the 1.20 s delay and the 7 s final arrival. |
-| Delay estimates vs. 0.5 s grid | Compare verified results, number of candidates checked and runtime under the same limit. |
-| 5, 10 and 15 drones | Use the same machine and build. Check that full and affected-pair checks agree on the same candidates before timing. |
-
-**Report separately:** Median planner runtime, formation time in successful runs, and the rate of verified plans.
+The C++ planner exports the result as JSON. Playback uses the same timed segments that the checker verified.
 
 ---
 
 ## Semester-2 implementation plan
 
-| Stage | Planned work and checkpoint |
+| Stage | What I will build and test |
 | --- | --- |
-| 1. Scenario and motion model | Define formations, ground starts, per-drone motion settings and travel times. Implement bottleneck assignment. |
-| 2. Verification and baseline planner | Check safe and unsafe cases. Use conflict windows to suggest departure delays and compare with a fixed delay grid. |
-| 3. Local optimization and 3D viewer | Add conflict counts, slack and adjustable neighborhoods. Connect verified trajectories to playback. |
-| 4. Experiments and refinement | Test several swarm sizes and conflict patterns. Measure formation time and planning time separately. Refine the interface and documentation. |
-
-First-person viewing is a later extension after the core planner and viewer.
+| 1. Setup and motion | Write the C++ data types and setup checks. Test valid inputs, rejected inputs and arrival at rest. |
+| 2. Assignment | Build the 3×3 time matrix. Check the bottleneck solver against all six assignments. |
+| 3. Planning and viewer | Detect a conflict between frames, verify a delay candidate and export a result for playback. |
+| 4. Scaling | Test 5, 10 and 15 drones. Measure matrix building, matching and trajectory verification separately. |
 
 ---
 
 ## Open risks and next steps
 
-<!-- @scale 90% -->
-| Risk or open choice | Next step |
-| --- | --- |
-| Model data may omit acceleration or response behaviour | Separate sourced values from explicit simulation assumptions. |
-| The delay search may run out of checks | Limit the three-drone case to its first candidate. Verify that it reports no verified plan without claiming that none exists. |
-| Numerical checks may miss violations | Test between-frame cases and define conservative verification tolerances. |
-| Ground layout, supported formations and scale remain open | Define representative scenarios and input limits. Test increasing swarm sizes. |
-| 3D viewer platform and framework remain open | Test JSON export and playback with a small scenario before choosing the viewer framework. |
-
-Next: finalize the motion model and define benchmark cases.
+- Some drone models may lack published acceleration limits. Keep measured or published values separate from simulation assumptions.
+- A limited search can stop without finding a verified trajectory. Report that outcome separately from a setup error.
+- **Next:** Implement `SimulationSetup`, `validateSetup()` and `travelTime()` in C++ for the three-drone case.
