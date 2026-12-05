@@ -82,34 +82,14 @@ return planner.plan(setup);
 
 ---
 
-<!-- @layout AA/BC/BC/BC/BC/BC collapse -->
+### Module 2 · Reduce the assignment matrix
 
-### Module 2 · Build the time matrix and assign targets
+<!-- @width 84% -->
+![At 8.35 seconds, A has only T1. Red lines remove A's row and T1's column, leaving drones B and C with targets T2 and T3.](https://raw.githubusercontent.com/TFY800/Thesis2026/main/00-project/assets/assignment-matrix-reduction.png)
 
-***
-
-#### Three drones, three targets
-
-| Time (s) | T1 | T2 | T3 |
-| --- | ---: | ---: | ---: |
-| A | 5.00 | 16.62 | 9.25 |
-| B | 6.10 | 6.00 | 7.40 |
-| C | 3.24 | 8.35 | 7.00 |
-
-At **6 s**, nobody can reach T3. At **7 s**, A→T1, B→T2 and C→T3 form a valid match. **7 s is the lower bound before collision checks.**
-
-***
-
-#### Implement in C++
-
-```cpp
-for (int i = 0; i < n; ++i)
-    for (int j = 0; j < n; ++j)
-        T[i*n+j] = cost(i,j);
-```
-
-- `cost()` uses 3D distance and motion limits, including braking to rest.
-- Reuse the flat matrix to test which time limit allows a complete matching.
+1. **Lower the time limit.** Try 16.62 s → 9.25 s → 8.35 s. At 8.35 s, the two largest entries are no longer available.
+2. **Fix A → T1.** A has only one choice. Remove A’s row and T1’s column from the remaining search.
+3. **Solve the 2×2.** B → T2 and C → T3 give a 7 s lower bound before collision checks.
 
 ---
 
